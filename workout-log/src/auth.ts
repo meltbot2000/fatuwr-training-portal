@@ -54,13 +54,15 @@ declare global {
 }
 
 /**
- * Who may use the app at all: squad members (of any competition) and this app's admins
+ * Who may use the app at all: squad members and viewers (of any competition) and this app's admins
  * (ADMIN_EMAILS — not portal Admins). Checked at login AND on every request, so removing
  * someone from the squad shuts them out immediately.
  */
 export async function hasAccess(memberId: number, isAdmin: boolean): Promise<boolean> {
   if (isAdmin) return true;
-  const [row] = await query("SELECT 1 FROM squad_members WHERE member_id = ? LIMIT 1", [memberId]);
+  const [row] = await query(
+    "SELECT 1 FROM squad_members WHERE member_id = ? UNION ALL SELECT 1 FROM competition_viewers WHERE member_id = ? LIMIT 1",
+    [memberId, memberId]);
   return !!row;
 }
 

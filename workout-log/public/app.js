@@ -303,7 +303,7 @@ async function renderDashboard() {
       ${mine ? `<div class="boxes you">
         ${box("Trainings", mine.avgTrainingsPerWeek, `${mine.trainings} total`, (v) => v >= T.trainingsPerWeekMin)}
         ${box("Other workouts", mine.avgWorkoutsPerWeek, `${mine.workouts} total`, (v) => v >= T.workoutsPerWeekMin)}
-      </div>` : `<p class="meta" style="margin:0 2px 16px">You're not in this squad, so there are no personal numbers.</p>`}
+      </div>` : `<p class="meta" style="margin:0 2px 16px">${(me.viewing || []).includes(c.id) ? "You're a viewer of this squad: you can see everyone's progress, and your own sessions aren't counted." : "You're not in this squad, so there are no personal numbers."}</p>`}
     </section>
     ${failing ? `<div class="banner">Training data couldn't be refreshed for ${failing} ${failing === 1 ? "person" : "people"} — showing the last good copy.</div>` : ""}
     <div class="card">
@@ -655,9 +655,9 @@ async function renderAdmin() {
   // Problems first, then everyone else.
   const syncRows = [...syncStatus].sort((a, b) => (!!b.error - !!a.error) || a.name.localeCompare(b.name));
   const selected = competitions.find((c) => c.id === state.adminCompId) || competitions[0];
-  const [squad, invites] = selected
-    ? await Promise.all([api(`/competitions/${selected.id}/squad`).then((r) => r.members), api(`/competitions/${selected.id}/invites`).then((r) => r.invites)])
-    : [[], []];
+  const [{ members: squad, viewers }, invites] = selected
+    ? await Promise.all([api(`/competitions/${selected.id}/squad`), api(`/competitions/${selected.id}/invites`).then((r) => r.invites)])
+    : [{ members: [], viewers: [] }, []];
 
   view.innerHTML = `
     <form id="newc" class="card stack">
@@ -726,6 +726,11 @@ async function renderAdmin() {
       <div><label for="q">Add a portal member</label><input id="q" placeholder="Search by name" autocomplete="off"></div>
       <ul class="timeline" id="results"></ul>
       ${squad.length ? `<ul class="timeline">${squad.map((m) => `<li style="align-items:center">${avatar(m)}<div style="flex:1">${esc(m.name)}</div><button class="danger" data-rm="${m.id}">Remove</button></li>`).join("")}</ul>` : `<p class="meta">No one yet.</p>`}
+    </div>
+    <div class="card stack">
+      <h2 style="margin:0">Viewers · ${viewers.length}</h2>
+      <p class="meta" style="margin:0">Can see the Dashboard and Puff for this competition. Their own trainings and workouts don't count and they aren't shown. Add them from the search above.</p>
+      ${viewers.length ? `<ul class="timeline">${viewers.map((m) => `<li style="align-items:center">${avatar(m)}<div style="flex:1">${esc(m.name)}</div><button class="danger" data-rmv="${m.id}">Remove</button></li>`).join("")}</ul>` : ""}
     </div>` : ""}
     <div class="card stack">
       <h2>Training data</h2>
@@ -796,7 +801,12 @@ async function renderAdmin() {
     toast(r.added ? `Matched ${r.added}` : "No new matches"); route();
   });
 
+  view.querySelectorAll("[data-rmv]").forEach((b) => (b.onclick = async () => {
+    await api(`/competitions/${selected.id}/viewers/${b.dataset.rmv}`, { method: "DELETE" });
+    toast("Viewer removed"); route();
+  }));
   const inSquad = new Set(squad.map((m) => m.id));
+  const isViewer = new Set(viewers.map((m) => m.id));
   let timer;
   $("#q").oninput = (e) => {
     clearTimeout(timer);
@@ -805,8 +815,14 @@ async function renderAdmin() {
       const box = $("#results");
       if (q.length < 2) { box.innerHTML = ""; return; }
       const { members } = await api(`/portal-members?q=${encodeURIComponent(q)}`);
-      box.innerHTML = members.length ? members.map((m) => `<li style="align-items:center">${avatar(m)}<div style="flex:1">${esc(m.name)}<div class="meta">${esc(m.memberStatus)}</div></div>
-        ${inSquad.has(m.id) ? `<span class="meta">In squad</span>` : `<button class="secondary" data-add="${m.id}">Add</button>`}</li>`).join("") : `<li class="meta">No portal members match.</li>`;
+      box.innerHTML = members.length ? members.map((m) => `<li style="align-items:center">${avatar(m)}<div style="flex:1;min-width:0">${esc(m.name)}<div class="meta">${esc(m.memberStatus)}</div></div>
+        ${inSquad.has(m.id) ? `<span class="meta">In squad</span>` : `<button class="secondary" style="white-space:nowrap;padding:8px 12px" data-add="${m.id}">+ Squad</button>`}
+        ${isViewer.has(m.id) ? `<span class="meta">Viewer</span>` : `<button class="secondary" style="white-space:nowrap;padding:8px 12px" data-view="${m.id}">+ Viewer</button>`}</li>`).join("") : `<li class="meta">No portal members match.</li>`;
+      box.querySelectorAll("[data-view]").forEach((b) => (b.onclick = async () => {
+        b.disabled = true;
+        await api(`/competitions/${selected.id}/viewers`, { method: "POST", body: { memberId: Number(b.dataset.view) } });
+        toast("Added as viewer"); route();
+      }));
       box.querySelectorAll("[data-add]").forEach((b) => (b.onclick = async () => {
         b.disabled = true;
         const r = await api(`/competitions/${selected.id}/squad`, { method: "POST", body: { memberId: Number(b.dataset.add) } });

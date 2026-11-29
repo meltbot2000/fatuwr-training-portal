@@ -108,7 +108,11 @@ trainings in the 7 days (trainings win ties), then other workouts since prep sta
 
 ## Access
 
-Only **squad members** (of any competition) and **this app's admins** can sign in. Admins
+Only **squad members** and **viewers** (of any competition) and **this app's admins** can
+sign in. **Viewers** (Admin → search → "+ Viewer"; table `competition_viewers`) can see the
+Dashboard and Puff, can't log workouts, and are never shown or counted: not in the squad
+list, team averages, Puff's goal or the tank. Someone is either in a competition's squad or a
+viewer of it, never both (adding one way removes the other). Admins
 are the login emails in `ADMIN_EMAILS` (default `tanmelanie@gmail.com`), checked against the
 email the person just verified a code for. Being an Admin in the portal grants nothing here. Everyone else gets "This app is only for the competition squad". This is checked at
 login and on every request, so removing someone from the squad locks them out immediately.

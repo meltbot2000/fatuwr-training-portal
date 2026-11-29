@@ -106,6 +106,15 @@ const MIGRATIONS = [
      target_workouts TINYINT NOT NULL,
      UNIQUE KEY uq_comp_from (competition_id, from_date)
    ) CHARACTER SET utf8mb4`,
+  // Viewer-only access to a competition: can see the Dashboard and Puff, but isn't in the
+  // squad, so their attendance and workouts never count towards anything and they're not
+  // shown. Someone is either in a competition's squad or a viewer of it, never both.
+  `CREATE TABLE IF NOT EXISTS competition_viewers (
+     competition_id INT NOT NULL,
+     member_id INT NOT NULL,
+     added_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     PRIMARY KEY (competition_id, member_id)
+   ) CHARACTER SET utf8mb4`,
   `CREATE TABLE IF NOT EXISTS app_meta (
      k VARCHAR(64) PRIMARY KEY,
      v VARCHAR(255) NOT NULL,

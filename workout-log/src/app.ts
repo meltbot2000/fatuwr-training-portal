@@ -147,6 +147,8 @@ export function createApp() {
       member: { id: v.id, name: v.name, image: v.image, isAdmin: v.isAdmin },
       canLog: await viewerCanLog(v.id, today),
       squads: squads.map(competitionDto),
+      // Competitions this person may only view (see competition_viewers).
+      viewing: (await query<any>("SELECT competition_id FROM competition_viewers WHERE member_id = ?", [v.id])).map(r => r.competition_id),
       workoutTypes: WORKOUT_TYPES,
       today,
       token,
@@ -198,6 +200,7 @@ export function createApp() {
     const c = await getCompetition(req.params.id);
     await exec("DELETE FROM squad_members WHERE competition_id = ?", [c.id]);
     await exec("DELETE FROM competition_target_changes WHERE competition_id = ?", [c.id]);
+    await exec("DELETE FROM competition_viewers WHERE competition_id = ?", [c.id]);
     await exec("DELETE FROM competitions WHERE id = ?", [c.id]);
     res.json({ ok: true });
   }));
@@ -230,7 +233,10 @@ export function createApp() {
     const rows = await query(
       `SELECT m.id, m.name, m.image FROM squad_members s JOIN members m ON m.id = s.member_id
        WHERE s.competition_id = ? ORDER BY m.name`, [c.id]);
-    res.json({ members: rows });
+    const viewers = await query(
+      `SELECT m.id, m.name, m.image FROM competition_viewers v JOIN members m ON m.id = v.member_id
+       WHERE v.competition_id = ? ORDER BY m.name`, [c.id]);
+    res.json({ members: rows, viewers });
   }));
 
   app.post("/api/competitions/:id/squad", requireAdmin, wrap(async (req, res) => {
@@ -239,6 +245,7 @@ export function createApp() {
     const { members } = await portal.getMembers([memberId]);
     if (!members[0]) throw new NotFound("no such portal member");
     await upsertMember(members[0]);
+    await exec("DELETE FROM competition_viewers WHERE competition_id = ? AND member_id = ?", [c.id, memberId]);
     await exec("INSERT IGNORE INTO squad_members (competition_id, member_id) VALUES (?, ?)", [c.id, memberId]);
     const sync = await syncMember(memberId);
     res.json({ ok: true, sync });
@@ -247,6 +254,24 @@ export function createApp() {
   app.delete("/api/competitions/:id/squad/:memberId", requireAdmin, wrap(async (req, res) => {
     const c = await getCompetition(req.params.id);
     await exec("DELETE FROM squad_members WHERE competition_id = ? AND member_id = ?", [c.id, Number(req.params.memberId)]);
+    res.json({ ok: true });
+  }));
+
+  // Viewers: see everything for the competition, count for nothing, aren't shown.
+  app.post("/api/competitions/:id/viewers", requireAdmin, wrap(async (req, res) => {
+    const c = await getCompetition(req.params.id);
+    const memberId = intIn(req.body?.memberId, "memberId", 1, 2_147_483_647);
+    const { members } = await portal.getMembers([memberId]);
+    if (!members[0]) throw new NotFound("no such portal member");
+    await upsertMember(members[0]);
+    await exec("DELETE FROM squad_members WHERE competition_id = ? AND member_id = ?", [c.id, memberId]);
+    await exec("INSERT IGNORE INTO competition_viewers (competition_id, member_id) VALUES (?, ?)", [c.id, memberId]);
+    res.json({ ok: true });
+  }));
+
+  app.delete("/api/competitions/:id/viewers/:memberId", requireAdmin, wrap(async (req, res) => {
+    const c = await getCompetition(req.params.id);
+    await exec("DELETE FROM competition_viewers WHERE competition_id = ? AND member_id = ?", [c.id, Number(req.params.memberId)]);
     res.json({ ok: true });
   }));
 
