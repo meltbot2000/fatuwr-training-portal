@@ -61,7 +61,10 @@ rule over its 7 days for a fish's glow.
 workouts per person per week. **Individual** shows the viewer's totals and weekly averages.
 The averages are coloured against the competition's **weekly targets**, set per competition in
 Admin (default 2 trainings and 1 other workout; `competitions.target_trainings` /
-`target_workouts`). Puff's team goal uses the same targets. Trainings must be **at least the target** a
+`target_workouts`). Puff's team goal uses the same targets. **Targets can change part-way through prep** (Admin → "Targets change from", e.g. 1
+training/week in Nov, 2 from 1 Dec; table `competition_target_changes`). A period is then
+judged against the average of each elapsed day's targets (`targetsOver` in `src/stats.ts`),
+shown as "avg target 1.5 + 1 /wk"; Puff uses the targets in force over its 7 days. Trainings must be **at least the target** a
 week and other workouts **at least the target**. "Per week" means the total divided by the weeks
 elapsed in the period, with a minimum of 1 week.
 

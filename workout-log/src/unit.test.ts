@@ -363,3 +363,28 @@ describe("overall targets (name in green)", () => {
   });
   it("nothing to judge yet", () => expect(meetsTargets(null, null, T)).toBe(false));
 });
+
+import { targetsOn, targetsOver } from "./stats";
+describe("targets that change part-way through prep", () => {
+  const base = { trainingsPerWeekMin: 1, workoutsPerWeekMin: 1 };
+  const changes = [{ from: "2026-12-01", trainings: 2, workouts: 1 }];
+  it("each day uses the latest change on or before it", () => {
+    expect(targetsOn(base, changes, "2026-11-30").trainingsPerWeekMin).toBe(1);
+    expect(targetsOn(base, changes, "2026-12-01").trainingsPerWeekMin).toBe(2);
+  });
+  it("a period inside one target uses it as is", () => {
+    expect(targetsOver(base, changes, { from: "2026-11-01", to: "2026-11-30" }, "2026-12-20")).toEqual(base);
+    expect(targetsOver(base, changes, { from: "2026-12-01", to: "2026-12-31" }, "2026-12-20").trainingsPerWeekMin).toBe(2);
+  });
+  it("a period across the change averages the days elapsed so far", () => {
+    // Prep 1 Nov → today 14 Dec: 30 days at 1, 14 days at 2 → 58/44 = 1.3
+    expect(targetsOver(base, changes, { from: "2026-11-01", to: "2026-12-14" }, "2026-12-14").trainingsPerWeekMin).toBe(1.3);
+    expect(targetsOver(base, changes, { from: "2026-11-01", to: "2026-12-14" }, "2026-12-14").workoutsPerWeekMin).toBe(1);
+  });
+  it("no changes = the competition's targets", () => {
+    expect(targetsOver(base, [], { from: "2026-11-01", to: "2027-04-10" }, "2026-12-14")).toBe(base);
+  });
+  it("a month that hasn't started uses its first day's targets", () => {
+    expect(targetsOver(base, changes, { from: "2027-01-01", to: "2027-01-31" }, "2026-11-29").trainingsPerWeekMin).toBe(2);
+  });
+});

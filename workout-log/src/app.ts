@@ -7,7 +7,7 @@ import { clearSessionCookie, hasAccess, requireAdmin, requireViewer, setSessionC
 import { addDays, config, todaySgt } from "./config";
 import { exec, getPool, query } from "./db";
 import { portal, PortalError } from "./portal";
-import { buildDashboard, DEFAULT_TARGETS, inRange, meetsTargets, parsePeriod, periodOptions, periodRange, perWeek, PUFF, puffSummary, summarise, type Targets, weeksElapsed, WORKOUT_TYPES } from "./stats";
+import { buildDashboard, DEFAULT_TARGETS, inRange, meetsTargets, targetsOver, type TargetChange, parsePeriod, periodOptions, periodRange, perWeek, PUFF, puffSummary, summarise, type Targets, weeksElapsed, WORKOUT_TYPES } from "./stats";
 import { resolvePendingInvites } from "./invites";
 import { syncAll, syncMember, upsertMember } from "./sync";
 import { BadRequest, intIn, isoDate, text, workoutInput } from "./validate";
@@ -21,6 +21,14 @@ const targetsOf = (c: CompetitionRow): Targets => ({
   trainingsPerWeekMin: Number(c.target_trainings ?? DEFAULT_TARGETS.trainingsPerWeekMin),
   workoutsPerWeekMin: Number(c.target_workouts ?? DEFAULT_TARGETS.workoutsPerWeekMin),
 });
+
+/** A competition's target changes (Admin → "Targets change from"), oldest first. */
+async function targetChangesOf(competitionId: number): Promise<(TargetChange & { id: number })[]> {
+  const rows = await query<any>(
+    "SELECT id, from_date, target_trainings, target_workouts FROM competition_target_changes WHERE competition_id = ? ORDER BY from_date",
+    [competitionId]);
+  return rows.map(r => ({ id: r.id, from: r.from_date, trainings: Number(r.target_trainings), workouts: Number(r.target_workouts) }));
+}
 
 const competitionDto = (c: CompetitionRow & { squad_size?: number }) => ({
   id: c.id, name: c.name, startDate: c.start_date, competitionDate: c.competition_date,
@@ -150,7 +158,9 @@ export function createApp() {
     const rows = await query<CompetitionRow & { squad_size: number }>(
       `SELECT c.*, (SELECT COUNT(*) FROM squad_members s WHERE s.competition_id = c.id) AS squad_size
        FROM competitions c ORDER BY c.competition_date DESC`);
-    res.json({ competitions: rows.map(competitionDto) });
+    const out = [];
+    for (const r of rows) out.push({ ...competitionDto(r), targetChanges: await targetChangesOf(r.id) });
+    res.json({ competitions: out });
   }));
 
   const competitionBody = (body: any) => {
@@ -187,8 +197,32 @@ export function createApp() {
   app.delete("/api/competitions/:id", requireAdmin, wrap(async (req, res) => {
     const c = await getCompetition(req.params.id);
     await exec("DELETE FROM squad_members WHERE competition_id = ?", [c.id]);
+    await exec("DELETE FROM competition_target_changes WHERE competition_id = ?", [c.id]);
     await exec("DELETE FROM competitions WHERE id = ?", [c.id]);
     res.json({ ok: true });
+  }));
+
+  // Targets that change part-way through prep: from this date on, these weekly targets.
+  app.post("/api/competitions/:id/target-changes", requireAdmin, wrap(async (req, res) => {
+    const c = await getCompetition(req.params.id);
+    const from = isoDate(req.body?.from, "from");
+    if (from <= c.start_date || from > c.competition_date)
+      throw new BadRequest("Pick a date after prep starts and on or before the competition. The targets from prep start are set above.");
+    const t = intIn(req.body?.targetTrainings, "Trainings per week", 0, 14);
+    const w = intIn(req.body?.targetWorkouts, "Other workouts per week", 0, 14);
+    if (t + w === 0) throw new BadRequest("Set at least one weekly target above 0");
+    await exec(
+      `INSERT INTO competition_target_changes (competition_id, from_date, target_trainings, target_workouts) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE target_trainings = VALUES(target_trainings), target_workouts = VALUES(target_workouts)`,
+      [c.id, from, t, w]);
+    res.json({ targetChanges: await targetChangesOf(c.id) });
+  }));
+
+  app.delete("/api/competitions/:id/target-changes/:changeId", requireAdmin, wrap(async (req, res) => {
+    const c = await getCompetition(req.params.id);
+    await exec("DELETE FROM competition_target_changes WHERE id = ? AND competition_id = ?",
+      [intIn(req.params.changeId, "changeId", 1, 2_147_483_647), c.id]);
+    res.json({ targetChanges: await targetChangesOf(c.id) });
   }));
 
   app.get("/api/competitions/:id/squad", wrap(async (req, res) => {
@@ -331,7 +365,11 @@ export function createApp() {
           query<any>("SELECT member_id, date FROM workouts WHERE member_id IN (?) AND date >= ?", [ids, from]),
         ])
       : [[], []];
-    res.json({ competition: competitionDto(comp), today, ...puffSummary(members, trainings, workouts, today, targetsOf(comp), comp.start_date) });
+    // Targets in force over the tank's 7 days (they can change part-way through prep).
+    const last7 = addDays(today, -6);
+    const winFrom = comp.start_date > last7 ? comp.start_date : last7;
+    const targets = targetsOver(targetsOf(comp), await targetChangesOf(comp.id), { from: winFrom, to: today }, today);
+    res.json({ competition: competitionDto(comp), today, ...puffSummary(members, trainings, workouts, today, targets, comp.start_date) });
   }));
 
   app.get("/api/dashboard", wrap(async (req, res) => {
@@ -353,9 +391,13 @@ export function createApp() {
         ])
       : [[], []];
 
+    // The period's targets: the average of each elapsed day's targets when they change
+    // part-way (e.g. 1/week in Nov, 2/week from 1 Dec).
+    const changes = await targetChangesOf(comp.id);
+    const targets = targetsOver(targetsOf(comp), changes, range, today);
     const rows = buildDashboard(
       members.map(m => ({ id: m.id, name: m.name, image: m.image, syncedAt: m.trainings_synced_at, syncError: m.trainings_sync_error })),
-      trainings, workouts, range, targetsOf(comp));
+      trainings, workouts, range, targets);
     const weeks = weeksElapsed(range, today);
     const withAvgs = rows.map(r => ({
       ...r,
@@ -363,11 +405,11 @@ export function createApp() {
       avgWorkoutsPerWeek: perWeek(r.workouts, weeks),
       // Name in green: overall targets met on these averages (spare trainings can cover
       // missing other workouts). The averages themselves stay true.
-      metTargets: meetsTargets(perWeek(r.trainings, weeks), perWeek(r.workouts, weeks), targetsOf(comp)),
+      metTargets: meetsTargets(perWeek(r.trainings, weeks), perWeek(r.workouts, weeks), targets),
     }));
     res.json({
       competition: competitionDto(comp), periods, period, range, today,
-      ...summarise(rows, weeks), targets: targetsOf(comp),
+      ...summarise(rows, weeks), targets, targetsVary: changes.length > 0,
       rows: withAvgs,
     });
   }));

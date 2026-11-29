@@ -299,7 +299,7 @@ async function renderDashboard() {
       </div>
     </section>
     <section aria-label="You">
-      <div class="sec-title"><span class="title">You${mine?.metTargets ? metBadge() : ""}</span><span class="meta">target ${T.trainingsPerWeekMin} + ${T.workoutsPerWeekMin} /wk</span></div>
+      <div class="sec-title"><span class="title">You${mine?.metTargets ? metBadge() : ""}</span><span class="meta">${data.targetsVary && (T.trainingsPerWeekMin % 1 || T.workoutsPerWeekMin % 1) ? "avg target" : "target"} ${T.trainingsPerWeekMin} + ${T.workoutsPerWeekMin} /wk</span></div>
       ${mine ? `<div class="boxes you">
         ${box("Trainings", mine.avgTrainingsPerWeek, `${mine.trainings} total`, (v) => v >= T.trainingsPerWeekMin)}
         ${box("Other workouts", mine.avgWorkoutsPerWeek, `${mine.workouts} total`, (v) => v >= T.workoutsPerWeekMin)}
@@ -685,12 +685,32 @@ async function renderAdmin() {
           <div><label for="ed">Competition date</label><input id="ed" type="date" required value="${selected.competitionDate}"></div>
         </div>
       <div class="grid2">
-        <div><label for="et">Trainings per week</label><input id="et" type="number" inputmode="numeric" min="0" max="14" step="1" required value="${selected.targets.trainingsPerWeek}"></div>
-        <div><label for="ew">Other workouts per week</label><input id="ew" type="number" inputmode="numeric" min="0" max="14" step="1" required value="${selected.targets.workoutsPerWeek}"></div>
+        <div><label for="et">Trainings per week, from prep start</label><input id="et" type="number" inputmode="numeric" min="0" max="14" step="1" required value="${selected.targets.trainingsPerWeek}"></div>
+        <div><label for="ew">Other workouts per week, from prep start</label><input id="ew" type="number" inputmode="numeric" min="0" max="14" step="1" required value="${selected.targets.workoutsPerWeek}"></div>
       </div>
       <p class="meta" style="margin:0">Weekly targets per person. They set the green/red on the Dashboard and Puff's team goal.</p>
         <p class="error" id="eerr"></p>
         <div class="row"><button type="submit" class="secondary">Save</button><button type="button" class="danger" id="delc">Delete competition</button></div>
+      </form>
+    </div>
+    <div class="card stack">
+      <h2 style="margin:0">Targets change from</h2>
+      <p class="meta" style="margin:0">For targets that change part-way through prep. Each period is judged against the targets in force on each of its days.</p>
+      <ul class="timeline">
+        <li><div class="date">${fmtDate(selected.startDate)}</div><div style="flex:1">${plural(selected.targets.trainingsPerWeek, "training")} + ${selected.targets.workoutsPerWeek} other /wk <span class="meta">· prep start (above)</span></div></li>
+        ${(selected.targetChanges || []).map((c) => `<li><div class="date">${fmtDate(c.from)}</div><div style="flex:1">${plural(c.trainings, "training")} + ${c.workouts} other /wk</div><button class="danger" data-rmtc="${c.id}">Remove</button></li>`).join("")}
+      </ul>
+      <form id="addtc" class="stack">
+        <div class="grid2">
+          <div><label for="tcf">From</label><input id="tcf" type="date" required min="${selected.startDate}" max="${selected.competitionDate}"></div>
+          <div></div>
+        </div>
+        <div class="grid2">
+          <div><label for="tct">Trainings per week</label><input id="tct" type="number" inputmode="numeric" min="0" max="14" step="1" required value="${selected.targets.trainingsPerWeek}"></div>
+          <div><label for="tcw">Other workouts per week</label><input id="tcw" type="number" inputmode="numeric" min="0" max="14" step="1" required value="${selected.targets.workoutsPerWeek}"></div>
+        </div>
+        <p class="error" id="tcerr"></p>
+        <button type="submit" class="secondary">Add change</button>
       </form>
     </div>
     ${invites.length ? `<div class="card stack">
@@ -738,6 +758,19 @@ async function renderAdmin() {
     try { await api(`/competitions/${selected.id}`, { method: "PATCH", body: { name: $("#en").value, startDate: $("#es").value, competitionDate: $("#ed").value, targetTrainings: Number($("#et").value), targetWorkouts: Number($("#ew").value) } }); toast("Saved"); route(); }
     catch (e) { $("#eerr").textContent = e.message; }
   };
+  $("#addtc").onsubmit = async (ev) => {
+    ev.preventDefault(); $("#tcerr").textContent = "";
+    try {
+      await api(`/competitions/${selected.id}/target-changes`, { method: "POST",
+        body: { from: $("#tcf").value, targetTrainings: Number($("#tct").value), targetWorkouts: Number($("#tcw").value) } });
+      toast("Targets change added"); route();
+    } catch (e) { $("#tcerr").textContent = e.message; }
+  };
+  view.querySelectorAll("[data-rmtc]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Remove this targets change?")) return;
+    await api(`/competitions/${selected.id}/target-changes/${b.dataset.rmtc}`, { method: "DELETE" });
+    toast("Removed"); route();
+  }));
   $("#delc").onclick = async () => {
     if (!confirm(`Delete "${selected.name}"? The squad list is removed; everyone's logged workouts are kept.`)) return;
     await api(`/competitions/${selected.id}`, { method: "DELETE" });

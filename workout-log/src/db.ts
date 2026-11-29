@@ -96,6 +96,16 @@ const MIGRATIONS = [
      UNIQUE KEY uq_invite (competition_id, name)
    ) CHARACTER SET utf8mb4`,
   // One-off markers (e.g. "this seed already ran"), so deleting seeded data sticks.
+  // Targets that change part-way through prep (e.g. 1 training/week in Nov, 2 from 1 Dec).
+  // The competition's own target columns apply from prep start until the first change.
+  `CREATE TABLE IF NOT EXISTS competition_target_changes (
+     id INT AUTO_INCREMENT PRIMARY KEY,
+     competition_id INT NOT NULL,
+     from_date CHAR(10) NOT NULL,
+     target_trainings TINYINT NOT NULL,
+     target_workouts TINYINT NOT NULL,
+     UNIQUE KEY uq_comp_from (competition_id, from_date)
+   ) CHARACTER SET utf8mb4`,
   `CREATE TABLE IF NOT EXISTS app_meta (
      k VARCHAR(64) PRIMARY KEY,
      v VARCHAR(255) NOT NULL,

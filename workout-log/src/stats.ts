@@ -89,6 +89,37 @@ export function periodRange(period: Period, today: string, prepStart: string): R
 export interface Targets { trainingsPerWeekMin: number; workoutsPerWeekMin: number }
 export const DEFAULT_TARGETS: Targets = { trainingsPerWeekMin: 2, workoutsPerWeekMin: 1 };
 
+/** A change of targets part-way through prep: applies from `from` (inclusive) onwards. */
+export interface TargetChange { from: string; trainings: number; workouts: number }
+
+/** The targets in force on one day: the latest change on or before it, else the base. */
+export function targetsOn(base: Targets, changes: TargetChange[], date: string): Targets {
+  let t = base;
+  for (const c of [...changes].sort((a, b) => (a.from < b.from ? -1 : 1))) {
+    if (c.from <= date) t = { trainingsPerWeekMin: c.trainings, workoutsPerWeekMin: c.workouts };
+  }
+  return t;
+}
+
+/**
+ * Weekly targets for a period when they change part-way: the average of each elapsed day's
+ * targets (e.g. 30 days at 1/week then 14 days at 2/week = 1.3/week), to one decimal so it
+ * matches the averages shown. A period that hasn't started uses its first day's targets.
+ */
+export function targetsOver(base: Targets, changes: TargetChange[], range: Range, today: string): Targets {
+  if (!changes.length) return base;
+  const from = range.from ?? today;
+  const end = range.to < today ? range.to : today;
+  if (end < from) return targetsOn(base, changes, from);
+  let t = 0, w = 0, n = 0;
+  for (let d = dayNum(from); d <= dayNum(end); d++) {
+    const iso = new Date(d * 86_400_000).toISOString().slice(0, 10);
+    const x = targetsOn(base, changes, iso);
+    t += x.trainingsPerWeekMin; w += x.workoutsPerWeekMin; n++;
+  }
+  return { trainingsPerWeekMin: Math.round((t / n) * 10) / 10, workoutsPerWeekMin: Math.round((w / n) * 10) / 10 };
+}
+
 const dayNum = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); return Date.UTC(y, m - 1, d) / 86_400_000; };
 
 /**
