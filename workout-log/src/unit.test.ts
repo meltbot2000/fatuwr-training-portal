@@ -388,3 +388,21 @@ describe("targets that change part-way through prep", () => {
     expect(targetsOver(base, changes, { from: "2027-01-01", to: "2027-01-31" }, "2026-11-29").trainingsPerWeekMin).toBe(2);
   });
 });
+
+import { readFileSync } from "fs";
+describe("tank layout (public/app.js tankLayout)", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const tankLayout = new Function(src.slice(src.indexOf("function tankLayout(fish) {"), src.indexOf("async function renderPuff() {")) + "; return tankLayout;")() as
+    (fish: { id: number; status: number; sessionsSincePrep: number }[]) => Map<number, { x: number; y: number }>;
+  it("never draws someone with fewer sessions since prep right of someone with more", () => {
+    let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let t = 0; t < 500; t++) {
+      const fish = Array.from({ length: 4 + Math.floor(rnd() * 12) }, (_, i) => ({ id: i + 1, status: Math.floor(rnd() * 3), sessionsSincePrep: Math.floor(rnd() * 30) }));
+      const s = tankLayout(fish);
+      for (const a of fish) for (const b of fish) {
+        if (a.sessionsSincePrep < b.sessionsSincePrep) expect(s.get(a.id)!.x).toBeLessThanOrEqual(s.get(b.id)!.x + 0.001);
+      }
+      for (const f of fish) { expect(s.get(f.id)!.x).toBeGreaterThanOrEqual(10); expect(s.get(f.id)!.x).toBeLessThanOrEqual(90); }
+    }
+  });
+});

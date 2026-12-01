@@ -88,9 +88,13 @@ snoozing, 40–79% cruising, 80–99% puffed up, 100%+ sparkly (`PUFF` in `src/s
 
 **The tank:** one fish per squad member. Glowing and puffed means they met both weekly
 targets, small and swimming means some sessions, and dozing on the sand means none yet.
-Fish are placed left to right, and lower to higher, from least to most active, so the
-glowing ones end up top right. Order: met both targets, then sessions in the 7 days, then
-trainings in the 7 days (trainings win ties), then other workouts since prep start. Saving a workout shows a wiggling Puff.
+**Height** is the tank's 7 days, in thirds: glowing fish (met both targets) at the top, fish
+with some sessions in the middle, dozing fish on the sand. **Left to right** is sessions
+since prep started (trainings + other workouts). The order is never broken, across the whole
+tank: fish are placed from fewest to most sessions, each into one of the two rows of its
+third, and shift right only by the least needed to avoid overlapping, never past anyone with
+more (`tankLayout` in `public/app.js`; a unit test checks this on random squads). A key under
+the tank explains both. Saving a workout shows a wiggling Puff.
 
 ## On phones (home-screen web app)
 

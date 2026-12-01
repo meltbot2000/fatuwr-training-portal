@@ -413,45 +413,49 @@ const windowText = (d) => (d.sincePrepStart ? (d.days === 1 ? "since prep starte
 
 /**
  * Where every fish swims in the tank. Two meanings, one per axis:
- * - Height = the tank's 7 days, in thirds: glowing fish that met both targets at
- *   the top, fish with some sessions in the middle, fish with none dozing on the sand.
- * - Left → right = sessions since prep started, so further right means more done overall.
- * Fish never line up by rank inside a third: each starts at a slightly different height, and
- * fish that would overlap are moved up or down within their third (like a beeswarm), keeping
- * their left → right spot.
+ * - Height = the tank's 7 days, in thirds: glowing fish that met both targets at the top,
+ *   fish with some sessions in the middle, fish with none dozing on the sand.
+ * - Left → right = sessions since prep started (trainings + other workouts).
+ * Left → right ORDER is never broken, across the whole tank: fish are placed from fewest
+ * to most sessions, each into one of the two rows of its third; a fish only moves right of its true spot by the least
+ * needed to clear the fish before it, and never past someone with more sessions. Fish
+ * that would run off the right edge are walked back left, again keeping the order. (The old layout
+ * hunted for any free gap and could fling a fish across the whole tank.)
  */
 function tankLayout(fish) {
   const max = Math.max(1, ...fish.map((f) => f.sessionsSincePrep || 0));
-  const bands = { 2: [9, 30], 1: [40, 62], 0: [72, 88] };     // % of tank height, by thirds
-  const rnd = (id, salt) => (((id * 9301 + salt * 49297) % 233280) + 233280) % 233280 / 233280;   // stable per person
-  const clampX = (x) => Math.max(10, Math.min(90, x));
-  const placed = [], spots = new Map();
-  // Lay out the busiest fish first so they get the cleanest spots.
-  for (const f of [...fish].sort((a, b) => b.sessionsSincePrep - a.sessionsSincePrep || a.id - b.id)) {
-    const [top, bottom] = bands[f.status];
-    // Each fish has its own resting height somewhere in its third, so a third never reads as a row.
-    const home = top + rnd(f.id, 1) * (bottom - top);
-    const x = 12 + (76 * (f.sessionsSincePrep || 0)) / max;
-    const gap = f.status === 0 ? 11 : 13;   // dozing fish are smaller
-    const free = (cx, cy) => placed.every((p) => Math.abs(p.x - cx) >= gap || Math.abs(p.y - cy) >= 16);
-    const heights = (f.status === 0 ? [top + 1, bottom - 1] : [home, top, bottom, (top + bottom) / 2, top + (bottom - top) / 4, bottom - (bottom - top) / 4])
-      .sort((a, b) => Math.abs(a - home) - Math.abs(b - home));
-    let spot = null;
-    for (let nudge = 0; !spot && nudge < 50; nudge++) {
-      const cx = clampX(x + (nudge ? (nudge % 2 ? 1 : -1) * Math.ceil(nudge / 2) * 4 : 0));
-      for (const cy of heights) if (free(cx, cy)) { spot = { x: cx, y: cy }; break; }
-    }
-    // A packed tank: take the spot that overlaps least.
-    if (!spot) {
-      let best = Infinity;
-      for (let cx = 10; cx <= 90; cx += 2) for (const cy of heights) {
-        const near = Math.min(...placed.map((p) => Math.max(Math.abs(p.x - cx) / 13, Math.abs(p.y - cy) / 16)));
-        const score = -near + Math.abs(cx - x) / 200;
-        if (score < best) { best = score; spot = { x: cx, y: cy }; }
-      }
-    }
-    placed.push(spot); spots.set(f.id, spot);
+  const LEFT = 10, RIGHT = 90;
+  const trueX = (f) => LEFT + 2 + ((RIGHT - LEFT - 4) * (f.sessionsSincePrep || 0)) / max;
+  // Two rows per third (% of tank height), so neighbours can stack before anyone shifts.
+  const rowsOf = { 2: [11, 27], 1: [42, 58], 0: [73, 87] };
+  const jitter = (id) => ((((id * 9301 + 49297) % 233280) + 233280) % 233280) / 233280 * 2 - 1;   // ±1, stable
+  const spots = new Map();
+  const rows = {};
+  for (const st of [0, 1, 2]) rows[st] = rowsOf[st].map((y) => ({ y, lastX: -Infinity, gap: st === 0 ? 11 : 13 }));
+  // One pass over the whole tank, fewest sessions first, so the order holds across thirds too.
+  const all = [...fish].sort((a, b) => (a.sessionsSincePrep || 0) - (b.sessionsSincePrep || 0) || a.id - b.id);
+  const placed = [];
+  let prevX = -Infinity;
+  for (const f of all) {
+    const own = rows[f.status];
+    let x = Math.max(trueX(f), prevX);           // never left of someone with fewer sessions
+    // Prefer a row in its third where it fits at x; otherwise the row that frees up soonest.
+    let row = own.find((r) => r.lastX <= x - r.gap);
+    if (!row) { row = own.reduce((a, b) => (a.lastX <= b.lastX ? a : b)); x = row.lastX + row.gap; }
+    row.lastX = x; prevX = x;
+    placed.push({ f, x, row });
   }
+  // Anyone pushed past the right edge: walk back from the right, moving each fish left only
+  // as far as needed (a gap from the next fish in its row, never past anyone after it).
+  let nextX = RIGHT;
+  const nextInRow = new Map();
+  for (let k = placed.length - 1; k >= 0; k--) {
+    const p = placed[k];
+    const inRow = nextInRow.has(p.row) ? nextInRow.get(p.row) - p.row.gap : RIGHT;
+    p.x = Math.max(LEFT, Math.min(p.x, nextX, inRow));
+    nextX = p.x; nextInRow.set(p.row, p.x);
+  }
+  placed.forEach((p) => spots.set(p.f.id, { x: p.x, y: p.row.y + jitter(p.f.id) }));
   return spots;
 }
 
